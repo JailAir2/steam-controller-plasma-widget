@@ -5,16 +5,18 @@ connection status of the Steam Controller 2 ("Triton", released May 2026) on
 Linux — reverse-engineered from its raw HID protocol, since the Linux kernel's
 `hid-steam` driver doesn't support this controller yet (see below).
 
-![status](https://img.shields.io/badge/version-1.4.0-brightgreen)
+![status](https://img.shields.io/badge/version-1.4.1-brightgreen)
 
 ![Widget states](screenshots/gallery-states.png)
 
 <details>
-<summary>More screenshots — charging and signal strength</summary>
+<summary>More screenshots — charging, signal strength and looks</summary>
 
 ![Charging, like the controller's LED](screenshots/gallery-charging.png)
 
 ![Puck signal strength](screenshots/gallery-signal.png)
+
+![Card background, colours and presets](screenshots/gallery-looks.png)
 
 </details>
 
@@ -153,6 +155,8 @@ two dead-end hypotheses that were ruled out with real data.
 
 ## Changelog
 
+- **1.4.1** (2026-11-01) — the widget's own logo in "Add Widgets" (and the tray's
+  Entries) instead of a generic gamepad from the icon theme; new screenshots.
 - **1.4.0** (2026-10-26) — settings for the look: card background (dark, glass or
   none with a soft shadow), background and glass colour, opacity, controller outline
   and fill, one colour for text and icons, the status colours, presets and "reset to
