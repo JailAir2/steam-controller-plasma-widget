@@ -6,11 +6,11 @@
             }
         ],
         "Category": "Utilities",
-        "Description": "Shows Steam Controller battery level and connection status",
+        "Description": "Shows battery level and connection status of the Steam Controller and other gamepads (DualShock 4, DualSense, Xbox, Switch Pro)",
         "Icon": "/images/logo.svg",
         "Id": "com.jahrek.steamcontroller",
         "Name": "Steam Controller Battery",
-        "Version": "1.4.1",
+        "Version": "1.5.0",
         "Name[cs]": "Baterie Steam Controlleru",
         "Description[cs]": "Zobrazuje stav baterie a připojení Steam Controlleru",
         "Name[da]": "Steam Controller-batteri",
