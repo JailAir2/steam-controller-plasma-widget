@@ -5,7 +5,29 @@ connection status of the Steam Controller 2 ("Triton", released May 2026) on
 Linux — reverse-engineered from its raw HID protocol, since the Linux kernel's
 `hid-steam` driver doesn't support this controller yet (see below).
 
-![status](https://img.shields.io/badge/version-1.4.1-brightgreen)
+![status](https://img.shields.io/badge/version-1.5.0-brightgreen)
+
+> **This is a fork** of [jahrekza/steam-controller-plasma-widget](https://github.com/jahrekza/steam-controller-plasma-widget).
+> It keeps everything the original does for the Steam Controller 2, and adds battery
+> support for other controllers: **DualShock 4, DualSense (Edge), Xbox controllers,
+> Nintendo Switch Pro Controller / Joy-Con, 8BitDo, Hori** and more, over Bluetooth or USB.
+
+## Other controllers
+
+No extra setup is needed. When no Steam Controller 2 is found, the daemon looks for
+another gamepad and shows its name, battery percentage, charging state (when the
+kernel reports it) and link type (Bluetooth / USB):
+
+- Controllers the kernel already exposes in `/sys/class/power_supply` (hid-playstation,
+  hid-nintendo, xpadneo and similar drivers): read straight from sysfs.
+- Bluetooth controllers that BlueZ reports through its `Battery1` service: read over
+  D-Bus (`busctl`).
+- When several are connected, one is shown: DualSense, then DualSense Edge, DualShock 4,
+  Switch Pro, Xbox, then the rest.
+
+Steam-only extras (puck / dock state, receiver signal, "Find controller" rumble, the
+easter egg) stay limited to the Steam Controller. The widget name and settings are the
+same as the original, so it replaces it in place (`bash install.sh`).
 
 ![Widget states](screenshots/gallery-states.png)
 
