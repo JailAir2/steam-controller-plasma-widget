@@ -36,6 +36,13 @@ PlasmoidItem {
     readonly property bool onBluetooth: connected && connection === "bluetooth"
     readonly property bool isSteam: deviceKind === "steam"
     readonly property string controllerName: deviceName !== "" ? deviceName : "Steam Controller"
+    // Which controller drawing to show: the Steam Controller, or the pad that is connected
+    readonly property string glyphBase: deviceKind === "steam" ? "steam-controller"
+                                      : deviceKind === "dualshock" ? "dualshock4"
+                                      : deviceKind === "dualsense" ? "dualsense"
+                                      : deviceKind === "xbox" ? "xbox"
+                                      : deviceKind === "switch" ? "switchpro"
+                                      : "generic"
 
     // Signal strength as 1-4 bars (0 = no reading), thresholds from the range test
     readonly property int signalLevel: !connected || signalDbm === null ? 0
@@ -112,7 +119,7 @@ PlasmoidItem {
     readonly property int   cardBgOpacity: Plasmoid.configuration.bgOpacity
     readonly property int   pctOpacity: Plasmoid.configuration.pctOpacity   // the % inside the battery
 
-    readonly property url glyph:        Qt.resolvedUrl("../images/steam-controller-symbolic.svg")
+    readonly property url glyph:        Qt.resolvedUrl("../images/" + glyphBase + "-symbolic.svg")
     readonly property url bolt:         Qt.resolvedUrl("../images/bolt.svg")
     readonly property url btLogo:       Qt.resolvedUrl("../images/bluetooth.svg")
     readonly property url steamMachine: Qt.resolvedUrl("../images/steam-machine.svg")
@@ -245,8 +252,7 @@ PlasmoidItem {
     // ── Find controller: rumble it for a few seconds (right-click menu, card corner) ──
     function findController() {
         // optional tune from the settings, alternating with the rumble ("" = rumble only)
-        if (!isSteam)
-            return
+        // (the tune plays on the Steam Controller; other pads just rumble)
         var sound = Plasmoid.configuration.findSound
         shell.run("python3 \"" + root.daemonPath + "\" --find" + (sound ? " " + sound : "") + " >/dev/null 2>&1")
     }
@@ -254,7 +260,7 @@ PlasmoidItem {
         PlasmaCore.Action {
             text: tr("Find controller")
             icon.name: "find-location"
-            enabled: root.connected && root.isSteam
+            enabled: root.connected
             onTriggered: root.findController()
         }
     ]
@@ -352,7 +358,7 @@ PlasmoidItem {
     property int easterEggTick: 0
     readonly property string soundsDir: Qt.resolvedUrl("../sounds").toString().replace(/^file:\/\//, "")
     function easterEgg() {
-        if (!connected || !isSteam)
+        if (!connected)
             return
         easterEggTick++
         shell.run("python3 \"" + daemonPath + "\" --buzz >/dev/null 2>&1 & "

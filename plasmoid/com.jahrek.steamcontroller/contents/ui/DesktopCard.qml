@@ -291,7 +291,7 @@ Item {
     HoverHandler { id: cardHover }
     Kirigami.Icon {
         id: findButton
-        visible: root.connected && root.isSteam && (cardHover.hovered || findArea.pressed)
+        visible: root.connected && (cardHover.hovered || findArea.pressed)
         x: 8 * card.s; y: 8 * card.s
         width: 16 * card.s; height: width
         roundToIconSize: false

@@ -215,7 +215,7 @@ KCM.SimpleKCM {
         }
         QQC2.CheckBox {
             id: notifyWeakSignal
-            text: tr("the signal gets weak (puck)")
+            text: tr("the signal gets weak")
         }
         QQC2.CheckBox {
             id: notifyDisconnect
@@ -387,7 +387,7 @@ KCM.SimpleKCM {
             model: [tr("Bars"), tr("Bars and dBm"), tr("dBm only")]
         }
         QQC2.Label {
-            text: tr("Only for the wireless puck (also the Steam Machine's). Over Bluetooth or a cable there is no signal reading. In the system tray every entry gets a small fixed square, so there it's a tiny meter on the icon; % and dBm are in the tooltip. Placed directly on a panel, the widget shows them next to the icon.")
+            text: tr("For the wireless puck (also the Steam Machine's) and Bluetooth controllers when the system reports their signal. Over a USB-C cable there is no signal reading. In the system tray every entry gets a small fixed square, so there it's a tiny meter on the icon; % and dBm are in the tooltip. Placed directly on a panel, the widget shows them next to the icon.")
             font: Kirigami.Theme.smallFont
             opacity: 0.7
             wrapMode: Text.Wrap

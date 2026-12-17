@@ -17,14 +17,14 @@ Item {
         Kirigami.Icon {
             anchors.fill: parent
             roundToIconSize: false
-            source: Qt.resolvedUrl("../images/steam-controller-body.svg")
+            source: Qt.resolvedUrl("../images/" + root.glyphBase + "-body.svg")
             isMask: true
             color: root.artFill
         }
         Kirigami.Icon {
             anchors.fill: parent
             roundToIconSize: false
-            source: Qt.resolvedUrl("../images/steam-controller-lines.svg")
+            source: Qt.resolvedUrl("../images/" + root.glyphBase + "-lines.svg")
             isMask: true
             color: root.artColor
         }
@@ -51,6 +51,6 @@ Item {
         acceptedButtons: Qt.LeftButton
         propagateComposedEvents: true
         onClicked: function(mouse) { mouse.accepted = false }
-        onDoubleClicked: { if (root.isSteam) root.easterEgg() }
+        onDoubleClicked: { if (root.connected) root.easterEgg() }
     }
 }
