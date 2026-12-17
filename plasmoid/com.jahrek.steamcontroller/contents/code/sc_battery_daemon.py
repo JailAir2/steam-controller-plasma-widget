@@ -267,6 +267,20 @@ def pad_name_from_text(vid, raw):
     return pad_vendor_name(vid, 0, raw)
 
 
+def pad_kind(vid, pid, name):
+    """Drawing/behaviour family for a controller: steam, dualshock, dualsense, xbox, switch, generic."""
+    t = (name or "").lower()
+    if vid == 0x054c:
+        if pid in (0x0ce6, 0x0df2) or "dualsense" in t:
+            return "dualsense"
+        return "dualshock"
+    if vid == 0x045e or "xbox" in t:
+        return "xbox"
+    if vid == 0x057e or "switch" in t or "joy-con" in t or "pro controller" in t:
+        return "switch"
+    return "generic"
+
+
 def vendor_from_name(text):
     """Guess the vendor from a kernel or Bluetooth device name (0 = unknown)."""
     t = (text or "").lower()
@@ -413,11 +427,18 @@ def bluez_pads():
         if vid == 0:
             continue
         addr = path.rsplit("dev_", 1)[1].replace("_", ":")
+        rssi = None
+        rssi_s = _busctl_prop(path, "org.bluez.Device1", "RSSI")
+        if rssi_s is not None:
+            try:
+                rssi = int(rssi_s)
+            except ValueError:
+                rssi = None
         found.append({
             "name": pad_name_from_text(vid, name),
             "vendor": vid, "product": 0, "pct": max(0, min(100, pct)),
             "charging": False, "charged": False,
-            "connection": "bluetooth", "address": addr,
+            "connection": "bluetooth", "address": addr, "rssi": rssi,
         })
     return found
 
@@ -441,7 +462,7 @@ def find_generic_pad():
 
 
 def apply_generic(st, pad):
-    st.device_kind = "generic"
+    st.device_kind = pad_kind(pad.get("vendor", 0), pad.get("product", 0), pad["name"])
     st.device_name = pad["name"]
     st.battery_pct = pad["pct"]
     st.connected = True
@@ -452,7 +473,7 @@ def apply_generic(st, pad):
     st.address = pad.get("address", "")
     st.docked = False
     st.internal = False
-    st.signal = None
+    st.signal = pad.get("rssi")
     st.last_seen = datetime.now().strftime("%H:%M")
 
 
@@ -470,7 +491,7 @@ class State:
         self.internal = False       # linked through the Steam Machine's built-in receiver
         self.signal = None          # pad <-> receiver signal strength, dBm (receiver links only)
         self.device_name = "Steam Controller"   # shown in the widget
-        self.device_kind = "steam"              # "steam" (puck/SC2 hidraw) or "generic"
+        self.device_kind = "steam"              # steam, dualshock, dualsense, xbox, switch or generic
         self.eta_min = None         # minutes until empty (discharging) or full (charging)
         self._seg = []              # (time, %) since the charging state / link last changed
         self._seg_key = None
@@ -542,7 +563,7 @@ class State:
             "daemon_version": DAEMON_VERSION,
             "updated_at": datetime.now().isoformat(timespec="seconds"),
         }
-        key = (d["battery_pct"], d["connected"], d["charging"], d["charged"], d["provisional"], d["connection"], d["docked"], d["internal"], d["signal_dbm"], d["eta_min"])
+        key = (d["battery_pct"], d["connected"], d["charging"], d["charged"], d["provisional"], d["connection"], d["docked"], d["internal"], d["signal_dbm"], d["eta_min"], d["device_name"], d["device_kind"])
         if not force and key == self._last_dump and now - self._last_write < WRITE_INTERVAL:
             return
         tmp = STATE_FILE + ".tmp"
@@ -597,7 +618,7 @@ def run():
                 continue
             # Silent puck: ask it whether the pad is on the dock (charging) or off.
             # No node at all = receiver unplugged / nothing to talk to.
-            if st.device_kind == "generic":
+            if st.device_kind != "steam":
                 st.connected = False
                 st.charging = False
                 st.charged = False
@@ -757,13 +778,97 @@ def rumble_for(fd, speed, secs):
         time.sleep(0.04)
 
 
+# ── Rumble for other controllers: the kernel's force feedback (evdev) ───────
+# Works for DualShock 4, DualSense, Xbox, Switch Pro and most pads whose kernel
+# driver offers FF_RUMBLE on their /dev/input/event* node.
+EVIOCSFF = 0x40304580            # _IOW('E', 0x80, struct ff_effect) = 48 bytes
+EVIOCGBIT_EV = 0x80084520        # EVIOCGBIT(0, 8)
+EV_FF = 0x15
+FF_RUMBLE = 0x50
+
+
+def input_ff_node(vid, pid):
+    """Open the /dev/input/event* node of a pad that supports rumble, or None."""
+    try:
+        names = sorted(os.listdir("/dev/input"))
+    except OSError:
+        return None
+    for name in names:
+        if not name.startswith("event"):
+            continue
+        base = f"/sys/class/input/{name}/device"
+        try:
+            with open(base + "/id/vendor") as f:
+                v = int(f.read().strip(), 16)
+            with open(base + "/id/product") as f:
+                p = int(f.read().strip(), 16)
+        except (OSError, ValueError):
+            continue
+        if v != vid or (pid and p != pid):
+            continue
+        try:
+            fd = os.open("/dev/input/" + name, os.O_RDWR)
+        except OSError:
+            continue
+        try:
+            buf = bytearray(8)
+            fcntl.ioctl(fd, EVIOCGBIT_EV, buf, True)
+            if buf[EV_FF // 8] & (1 << (EV_FF % 8)):
+                return fd
+        except OSError:
+            pass
+        os.close(fd)
+    return None
+
+
+def ff_play(fd, eid, on):
+    os.write(fd, struct.pack("qqHHi", 0, 0, EV_FF, eid, 1 if on else 0))
+
+
+def ff_rumble(fd, speed, ms):
+    """Upload a rumble effect and play it for ms milliseconds."""
+    buf = bytearray(48)
+    struct.pack_into("<HHH", buf, 0, FF_RUMBLE, 0xFFFF, 0)   # type, id (-1 = assign), direction
+    struct.pack_into("<HH", buf, 6, 0, 0)                    # trigger: button, interval
+    struct.pack_into("<HH", buf, 10, max(1, ms), 0)          # replay: length, delay
+    struct.pack_into("<HH", buf, 14, speed, speed)           # strong, weak magnitude
+    fcntl.ioctl(fd, EVIOCSFF, buf, True)
+    eid = struct.unpack_from("<H", buf, 2)[0]
+    ff_play(fd, eid, 1)
+    time.sleep(ms / 1000)
+    ff_play(fd, eid, 0)
+
+
+def generic_buzz(pattern):
+    """Rumble a non-Steam pad through evdev force feedback."""
+    pad = find_generic_pad()
+    if not pad:
+        return 1
+    fd = input_ff_node(pad.get("vendor", 0), pad.get("product", 0))
+    if fd is None:
+        return 1
+    try:
+        for speed, secs in pattern:
+            if speed <= 0:
+                time.sleep(secs)
+                continue
+            ff_rumble(fd, speed, int(secs * 1000))
+            time.sleep(0.05)
+    except OSError:
+        return 1
+    finally:
+        os.close(fd)
+    return 0
+
+
 def buzz(pattern=None, melody=None, rounds=3, burst=True):
-    """Rumble whichever controller node is live (puck slot, Bluetooth or USB);
+    """Rumble whichever controller is live (Steam pad, or another pad over evdev);
     with a melody, alternate the tune and a rumble burst three times instead
-    (--melody: the tune once, without rumble, to preview it in the settings)."""
+    (--melody: the tune once, without rumble, to preview it in the settings).
+    The tune plays on the Steam Controller; other pads just rumble."""
     dev, _ = find_device()
     if not dev:
-        return 1
+        return 1 if melody else generic_buzz(pattern or BUZZ_PATTERN)
     try:
         fd = os.open(dev, os.O_WRONLY)
     except OSError:
