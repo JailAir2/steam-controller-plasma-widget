@@ -51,6 +51,6 @@ Item {
         acceptedButtons: Qt.LeftButton
         propagateComposedEvents: true
         onClicked: function(mouse) { mouse.accepted = false }
-        onDoubleClicked: root.easterEgg()
+        onDoubleClicked: { if (root.isSteam) root.easterEgg() }
     }
 }

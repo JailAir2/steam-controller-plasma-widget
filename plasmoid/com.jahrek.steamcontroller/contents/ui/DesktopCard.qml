@@ -291,7 +291,7 @@ Item {
     HoverHandler { id: cardHover }
     Kirigami.Icon {
         id: findButton
-        visible: root.connected && (cardHover.hovered || findArea.pressed)
+        visible: root.connected && root.isSteam && (cardHover.hovered || findArea.pressed)
         x: 8 * card.s; y: 8 * card.s
         width: 16 * card.s; height: width
         roundToIconSize: false
@@ -316,7 +316,8 @@ Item {
     // (built-in receiver), standalone puck (also when docked on it), Bluetooth or USB-C
     Kirigami.Icon {
         id: linkIcon
-        visible: root.connected || (root.connection === "receiver" && root.docked)
+        visible: root.isSteam ? (root.connected || (root.connection === "receiver" && root.docked))
+                              : root.connected && (root.connection === "bluetooth" || root.connection === "usb")
         width: (root.connected && root.internalPuck ? card.steamMachineSize : 50) * card.s; height: width
         // just left of the battery, the drawing's foot (its SVGs leave 2/24 empty below)
         // level with the battery's bottom — the same place whatever text is shown
@@ -325,7 +326,7 @@ Item {
         roundToIconSize: false
         source: root.connection === "bluetooth" ? root.btLogo
               : root.connection === "usb"       ? root.usbC
-              : root.internalPuck ? root.steamMachine : root.puckIcon
+              : root.isSteam ? (root.internalPuck ? root.steamMachine : root.puckIcon) : root.btLogo
         isMask: true
         color: root.uiColor
         opacity: card.off ? 0.45 : 0.9

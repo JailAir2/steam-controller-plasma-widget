@@ -21,6 +21,8 @@ PlasmoidItem {
     property bool   provisional: true       // batteryPct is the last known value, not read this session
     property string lastSeen:    ""
     property string connection:  ""         // "receiver" (puck) | "usb" (USB-C cable) | "bluetooth"
+    property string deviceName:  "Steam Controller"  // shown in the tooltip and notifications
+    property string deviceKind:  "steam"             // "steam" (puck / Steam Controller) or "generic"
 
     // ── Derived state ────────────────────────────────────────────────────
     readonly property bool known: batteryPct >= 0
@@ -32,6 +34,8 @@ PlasmoidItem {
                                   : "disconnected"
 
     readonly property bool onBluetooth: connected && connection === "bluetooth"
+    readonly property bool isSteam: deviceKind === "steam"
+    readonly property string controllerName: deviceName !== "" ? deviceName : "Steam Controller"
 
     // Signal strength as 1-4 bars (0 = no reading), thresholds from the range test
     readonly property int signalLevel: !connected || signalDbm === null ? 0
@@ -142,13 +146,13 @@ PlasmoidItem {
 
     function statusText() {
         switch (mode) {
-        case "ok":       return internalPuck ? pk(tr("Connected · internal puck"), tr("Connected · internal chongle"), tr("Connected · internal dongle"), tr("Connected · internal gizmo"), tr("Connected · internal whatchamacallit"))
+        case "ok":       return !isSteam ? tr("Connected") : internalPuck ? pk(tr("Connected · internal puck"), tr("Connected · internal chongle"), tr("Connected · internal dongle"), tr("Connected · internal gizmo"), tr("Connected · internal whatchamacallit"))
                                             : tr("Connected")
         case "low":      return tr("Low — plug in")
         case "charging": return charged               ? tr("Fully charged")
                               : docked                ? pk(tr("Charging · on puck"), tr("Charging · on chongle"), tr("Charging · on dongle"), tr("Charging · on the gizmo"), tr("Charging · on the whatchamacallit"))
                               : connection === "usb" ? tr("Charging · USB-C")
-                              : tr("Charging · cable")
+                              : isSteam ? tr("Charging · cable") : tr("Charging")
         }
         return tr("Disconnected")
     }
@@ -178,7 +182,7 @@ PlasmoidItem {
                    : mode === "disconnected" ? PlasmaCore.Types.PassiveStatus
                    : PlasmaCore.Types.ActiveStatus
 
-    toolTipMainText: tr("Steam Controller")
+    toolTipMainText: controllerName
     // Signal in the tooltip follows the panel/tray setting and its style
     readonly property string signalTooltip: !showSignalTray || signalLevel === 0 ? ""
         : signalStyle === 0 ? tr("Signal: %1", signalText())
@@ -241,6 +245,8 @@ PlasmoidItem {
     // ── Find controller: rumble it for a few seconds (right-click menu, card corner) ──
     function findController() {
         // optional tune from the settings, alternating with the rumble ("" = rumble only)
+        if (!isSteam)
+            return
         var sound = Plasmoid.configuration.findSound
         shell.run("python3 \"" + root.daemonPath + "\" --find" + (sound ? " " + sound : "") + " >/dev/null 2>&1")
     }
@@ -248,7 +254,7 @@ PlasmoidItem {
         PlasmaCore.Action {
             text: tr("Find controller")
             icon.name: "find-location"
-            enabled: root.connected
+            enabled: root.connected && root.isSteam
             onTriggered: root.findController()
         }
     ]
@@ -285,6 +291,8 @@ PlasmoidItem {
                 root.internalPuck = d.internal === true
                 root.signalDbm   = (typeof d.signal_dbm === "number") ? d.signal_dbm : null
                 root.etaMin      = (typeof d.eta_min === "number") ? d.eta_min : null
+                root.deviceName  = (d.device_name  !== undefined && d.device_name !== "") ? d.device_name : "Steam Controller"
+                root.deviceKind  = (d.device_kind  !== undefined) ? d.device_kind : "steam"
                 root.checkDaemonVersion(d.daemon_version || "")
             } catch(e) {
                 root.connected = false
@@ -344,7 +352,7 @@ PlasmoidItem {
     property int easterEggTick: 0
     readonly property string soundsDir: Qt.resolvedUrl("../sounds").toString().replace(/^file:\/\//, "")
     function easterEgg() {
-        if (!connected)
+        if (!connected || !isSteam)
             return
         easterEggTick++
         shell.run("python3 \"" + daemonPath + "\" --buzz >/dev/null 2>&1 & "
@@ -360,7 +368,7 @@ PlasmoidItem {
             lowNotified = false
         } else if (Plasmoid.configuration.notifyLow && !lowNotified) {
             lowNotified = true
-            notify(tr("Steam Controller battery low"), tr("%1% left — plug it in", batteryPct), "critical")
+            notify(tr("%1 battery low", controllerName), tr("%1% left — plug it in", batteryPct), "critical")
         }
     }
 
@@ -370,7 +378,7 @@ PlasmoidItem {
     onIsFullChanged: {
         if (isFull && Plasmoid.configuration.notifyFull && !fullNotified) {
             fullNotified = true
-            notify(tr("Steam Controller charged"), tr("The battery is full."))
+            notify(tr("%1 charged", controllerName), tr("The battery is full."))
         }
     }
     onBatteryPctChanged: if (batteryPct < 95) fullNotified = false
@@ -398,7 +406,7 @@ PlasmoidItem {
             connectedSince = Date.now()
         } else if (Plasmoid.configuration.notifyDisconnect && connectedSince > 0
                    && Date.now() - connectedSince > 60000 && !charging) {
-            notify(tr("Steam Controller disconnected"), tr("The controller is no longer connected."))
+            notify(tr("%1 disconnected", controllerName), tr("The controller is no longer connected."))
         }
     }
 }
