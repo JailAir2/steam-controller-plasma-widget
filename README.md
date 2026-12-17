@@ -5,7 +5,7 @@ connection status of the Steam Controller 2 ("Triton", released May 2026) on
 Linux — reverse-engineered from its raw HID protocol, since the Linux kernel's
 `hid-steam` driver doesn't support this controller yet (see below).
 
-![status](https://img.shields.io/badge/version-1.5.0-brightgreen)
+![status](https://img.shields.io/badge/version-1.6.0-brightgreen)
 
 > **This is a fork** of [jahrekza/steam-controller-plasma-widget](https://github.com/jahrekza/steam-controller-plasma-widget).
 > It keeps everything the original does for the Steam Controller 2, and adds battery
@@ -25,9 +25,15 @@ kernel reports it) and link type (Bluetooth / USB):
 - When several are connected, one is shown: DualSense, then DualSense Edge, DualShock 4,
   Switch Pro, Xbox, then the rest.
 
-Steam-only extras (puck / dock state, receiver signal, "Find controller" rumble, the
-easter egg) stay limited to the Steam Controller. The widget name and settings are the
-same as the original, so it replaces it in place (`bash install.sh`).
+The widget drawing follows the controller that is connected: Steam Controller,
+DualShock 4, DualSense, Xbox, Switch Pro or a generic gamepad, both in the card and in
+the panel/tray icon. Settings work for every controller: low battery and full battery
+notices, "Find controller" and the double-click easter egg rumble non-Steam pads too
+(through the kernel's force feedback, when the pad offers it; the tunes play on the
+Steam Controller only), and Bluetooth signal strength is shown when BlueZ reports it.
+Steam-only extras (puck / dock state, receiver signal, charging on the puck) stay
+limited to the Steam Controller. The widget name and settings are the same as the
+original, so it replaces it in place (`bash install.sh`).
 
 ![Widget states](screenshots/gallery-states.png)
 
@@ -177,6 +183,9 @@ two dead-end hypotheses that were ruled out with real data.
 
 ## Changelog
 
+- **1.6.0** (2026-12-17) — the controller drawing matches the connected pad (DualShock 4,
+  DualSense, Xbox, Switch Pro, generic); Find controller, the easter egg and the other
+  settings work for non-Steam pads too; Bluetooth signal strength when BlueZ reports it.
 - **1.4.1** (2026-11-01) — the widget's own logo in "Add Widgets" (and the tray's
   Entries) instead of a generic gamepad from the icon theme; new screenshots.
 - **1.4.0** (2026-10-26) — settings for the look: card background (dark, glass or
