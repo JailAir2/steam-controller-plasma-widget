@@ -20,6 +20,19 @@ SC_PIDS = RECEIVER_PIDS + (0x1302, 0x1303)  # + controller on a USB-C cable, Blu
 HIDIOCGRAWINFO = 0x80084803
 HIDIOCSFEATURE_64 = (3 << 30) | (64 << 16) | (ord("H") << 8) | 0x06
 HIDIOCGFEATURE_65 = (3 << 30) | (65 << 16) | (ord("H") << 8) | 0x07
+# Other controllers: known vendors, friendly names and a display order
+PAD_VENDORS = {0x054c: "Sony", 0x045e: "Microsoft", 0x057e: "Nintendo",
+               0x2dc8: "8BitDo", 0x0f0d: "Hori", 0x20d6: "PowerA", 0x24c6: "PDP",
+               0x0079: "DragonRise", 0x2563: "GameSir", 0x1cc3: "Flydigi"}
+PAD_NAMES = {
+    (0x054c, 0x05c4): "DualShock 4", (0x054c, 0x09cc): "DualShock 4",
+    (0x054c, 0x0ce6): "DualSense", (0x054c, 0x0df2): "DualSense Edge",
+    (0x057e, 0x2009): "Switch Pro Controller", (0x057e, 0x2006): "Joy-Con (L)",
+    (0x057e, 0x2007): "Joy-Con (R)", (0x057e, 0x200e): "Nintendo Switch 2 Pro Controller",
+}
+PAD_PRIORITY = [(0x054c, 0x0ce6), (0x054c, 0x0df2), (0x054c, 0x05c4), (0x054c, 0x09cc),
+                (0x057e, 0x2009), (0x045e, -1)]
+POWER_SUPPLY_DIR = "/sys/class/power_supply"
 SIGNAL_WINDOW = 6           # 0x7b readings averaged for the signal strength (~2-3 s)
 SIGNAL_STALE = 10           # s without a reading -> no signal value (e.g. Bluetooth has none)
 DOCK_POLL = 3               # s between "is the pad on the dock?" queries
@@ -218,6 +231,231 @@ def find_device():
     return None, present
 
 
+
+# ── Other controllers (DualShock 4, DualSense, Xbox, Switch Pro ...) ────────
+
+def pad_vendor_name(vid, pid, raw):
+    """Friendly controller name for a USB/Bluetooth vendor and product ID."""
+    if (vid, pid) in PAD_NAMES:
+        return PAD_NAMES[(vid, pid)]
+    if vid == 0x045e:
+        return "Xbox Wireless Controller"
+    if vid == 0x2dc8:
+        return "8BitDo Controller"
+    if vid == 0x0f0d:
+        return "Hori Controller"
+    if vid in PAD_VENDORS:
+        return PAD_VENDORS[vid] + " Controller"
+    return (raw or "Controller").strip() or "Controller"
+
+
+def pad_name_from_text(vid, raw):
+    """Friendly name from a controller's own name string (Bluetooth devices)."""
+    t = (raw or "").lower()
+    if "dualsense edge" in t or "dualsense edge" in t:
+        return "DualSense Edge"
+    if "dualsense" in t:
+        return "DualSense"
+    if "dualshock" in t or "wireless controller" in t:
+        return "DualShock 4"
+    if "switch 2" in t and "pro" in t:
+        return "Nintendo Switch 2 Pro Controller"
+    if "pro controller" in t or "joy-con" in t:
+        return "Switch Pro Controller" if "pro" in t else ("Joy-Con (L)" if "(l)" in t else "Joy-Con (R)")
+    if vid == 0x045e:
+        return "Xbox Wireless Controller"
+    return pad_vendor_name(vid, 0, raw)
+
+
+def vendor_from_name(text):
+    """Guess the vendor from a kernel or Bluetooth device name (0 = unknown)."""
+    t = (text or "").lower()
+    if any(k in t for k in ("sony", "dualshock", "dualsense", "wireless controller", "ps4", "ps5")):
+        return 0x054c
+    if any(k in t for k in ("xbox", "microsoft")):
+        return 0x045e
+    if any(k in t for k in ("nintendo", "switch", "joy-con", "pro controller")):
+        return 0x057e
+    if "8bitdo" in t:
+        return 0x2dc8
+    if "hori" in t:
+        return 0x0f0d
+    return 0
+
+
+def hid_ids_from_path(path):
+    """(vendor, product, HID_NAME, bus, uniq) found walking up a sysfs path."""
+    p = os.path.realpath(path)
+    for _ in range(10):
+        p = os.path.dirname(p)
+        if not p or p == "/":
+            break
+        try:
+            with open(os.path.join(p, "uevent")) as f:
+                text = f.read()
+        except OSError:
+            continue
+        vid = pid = 0
+        name = bus = uniq = ""
+        for line in text.splitlines():
+            k, _, v = line.partition("=")
+            if k == "HID_ID" and v.count(":") >= 2:
+                parts = v.split(":")
+                bus = parts[0]
+                try:
+                    vid, pid = int(parts[1], 16), int(parts[2], 16)
+                except ValueError:
+                    vid = pid = 0
+            elif k == "HID_NAME":
+                name = v
+            elif k == "HID_UNIQ":
+                uniq = v
+        if vid:
+            return vid, pid, name, bus, uniq
+    return 0, 0, "", "", ""
+
+
+def _busctl(*args):
+    try:
+        r = subprocess.run(["busctl", "--system", *args], capture_output=True,
+                           text=True, timeout=3)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def _busctl_prop(path, iface, prop):
+    out = _busctl("get-property", "org.bluez", path, iface, prop)
+    if not out:
+        return None
+    parts = out.split(None, 1)
+    if len(parts) != 2:
+        return None
+    val = parts[1].strip()
+    if val.startswith('"') and val.endswith('"'):
+        val = val[1:-1]
+    return val
+
+
+def power_supply_pads():
+    """Controllers the kernel exposes in /sys/class/power_supply."""
+    found = []
+    try:
+        entries = os.listdir(POWER_SUPPLY_DIR)
+    except OSError:
+        return found
+    for entry in entries:
+        base = os.path.join(POWER_SUPPLY_DIR, entry)
+        try:
+            with open(os.path.join(base, "type")) as f:
+                if f.read().strip() != "Battery":
+                    continue
+            with open(os.path.join(base, "capacity")) as f:
+                pct = int(f.read().strip())
+        except (OSError, ValueError):
+            continue
+        status = ""
+        try:
+            with open(os.path.join(base, "status")) as f:
+                status = f.read().strip().lower()
+        except OSError:
+            pass
+        vid, pid, hname, bus, uniq = hid_ids_from_path(os.path.realpath(base))
+        if vid == SC_VID:
+            continue                                   # Steam pads use the hidraw path
+        if vid == 0:
+            vid = vendor_from_name(entry + " " + hname)
+            if vid == 0:
+                continue
+        if vid not in PAD_VENDORS:
+            continue
+        conn = "bluetooth" if (bus == "0005" or uniq or "bluetooth" in os.path.realpath(base).lower()) else "usb"
+        charging = status in ("charging", "full")
+        charged = status == "full"
+        found.append({
+            "name": pad_vendor_name(vid, pid, hname or entry),
+            "vendor": vid, "product": pid, "pct": max(0, min(100, pct)),
+            "charging": charging, "charged": charged,
+            "connection": conn, "address": uniq if conn == "bluetooth" else "",
+        })
+    return found
+
+
+def bluez_pads():
+    """Gamepads BlueZ reports through its Battery1 service (BLE controllers)."""
+    found = []
+    tree = _busctl("tree", "org.bluez")
+    if not tree:
+        return found
+    seen = set()
+    for line in tree.splitlines():
+        i = line.find("/org/bluez/")
+        if i < 0:
+            continue
+        path = line[i:].strip()
+        if "/dev_" not in path or path.count("/") != 4:
+            continue
+        if path in seen:
+            continue
+        seen.add(path)
+        pct_s = _busctl_prop(path, "org.bluez.Battery1", "Percentage")
+        if pct_s is None:
+            continue
+        try:
+            pct = int(pct_s)
+        except ValueError:
+            continue
+        if _busctl_prop(path, "org.bluez.Device1", "Connected") != "true":
+            continue
+        name = _busctl_prop(path, "org.bluez.Device1", "Name") or \
+               _busctl_prop(path, "org.bluez.Device1", "Alias") or ""
+        vid = vendor_from_name(name)
+        if vid == 0:
+            continue
+        addr = path.rsplit("dev_", 1)[1].replace("_", ":")
+        found.append({
+            "name": pad_name_from_text(vid, name),
+            "vendor": vid, "product": 0, "pct": max(0, min(100, pct)),
+            "charging": False, "charged": False,
+            "connection": "bluetooth", "address": addr,
+        })
+    return found
+
+
+def find_generic_pad():
+    """One connected non-Steam controller, or None."""
+    pads = power_supply_pads()
+    have = {(p["vendor"], p["connection"]) for p in pads}
+    for p in bluez_pads():
+        if (p["vendor"], p["connection"]) not in have:
+            pads.append(p)
+
+    def rank(p):
+        for i, (v, pid) in enumerate(PAD_PRIORITY):
+            if p["vendor"] == v and (pid == -1 or p.get("product") == pid):
+                return i
+        return len(PAD_PRIORITY) + PAD_VENDORS.get(p["vendor"], 99)
+
+    pads.sort(key=rank)
+    return pads[0] if pads else None
+
+
+def apply_generic(st, pad):
+    st.device_kind = "generic"
+    st.device_name = pad["name"]
+    st.battery_pct = pad["pct"]
+    st.connected = True
+    st.charging = pad["charging"]
+    st.charged = pad["charged"]
+    st.provisional = False
+    st.connection = pad["connection"]
+    st.address = pad.get("address", "")
+    st.docked = False
+    st.internal = False
+    st.signal = None
+    st.last_seen = datetime.now().strftime("%H:%M")
+
+
 class State:
     def __init__(self):
         self.battery_pct = -1
@@ -231,6 +469,8 @@ class State:
         self.docked = False         # on the puck's charging dock
         self.internal = False       # linked through the Steam Machine's built-in receiver
         self.signal = None          # pad <-> receiver signal strength, dBm (receiver links only)
+        self.device_name = "Steam Controller"   # shown in the widget
+        self.device_kind = "steam"              # "steam" (puck/SC2 hidraw) or "generic"
         self.eta_min = None         # minutes until empty (discharging) or full (charging)
         self._seg = []              # (time, %) since the charging state / link last changed
         self._seg_key = None
@@ -245,6 +485,10 @@ class State:
             with open(STATE_FILE) as f:
                 d = json.load(f)
             self.battery_pct = int(d.get("battery_pct", -1))
+            if d.get("device_name"):
+                self.device_name = d["device_name"]
+            if d.get("device_kind"):
+                self.device_kind = d["device_kind"]
         except Exception:
             pass
 
@@ -293,6 +537,8 @@ class State:
             "internal": self.internal,
             "signal_dbm": self.signal,
             "eta_min": self.eta_min,
+            "device_name": self.device_name,
+            "device_kind": self.device_kind,
             "daemon_version": DAEMON_VERSION,
             "updated_at": datetime.now().isoformat(timespec="seconds"),
         }
@@ -342,8 +588,27 @@ def run():
     while True:
         dev, present = find_device()
         if not dev:
+            # No Steam pad: look for a DualShock 4, DualSense, Xbox, Switch Pro ...
+            pad = find_generic_pad()
+            if pad:
+                apply_generic(st, pad)
+                st.write()
+                time.sleep(2)
+                continue
             # Silent puck: ask it whether the pad is on the dock (charging) or off.
             # No node at all = receiver unplugged / nothing to talk to.
+            if st.device_kind == "generic":
+                st.connected = False
+                st.charging = False
+                st.charged = False
+                st.docked = False
+                st.internal = False
+                st.signal = None
+                st.address = ""
+                st.provisional = True
+                st.write()
+                time.sleep(2)
+                continue
             st.connected = False
             st.internal = False
             st.signal = None
@@ -364,6 +629,8 @@ def run():
         try:
             fd = os.open(dev, os.O_RDONLY)
             st.connection, st.address = hid_info(dev)
+            st.device_kind = "steam"
+            st.device_name = "Steam Controller"
             st.internal = hid_pid(dev) == INTERNAL_PUCK_PID
             bt_polled = 0
             dock.reset()
